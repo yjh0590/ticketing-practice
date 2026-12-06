@@ -57,13 +57,18 @@ function readHistory() {
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let history = readHistory();
+const BEST_KEY = 'frontrow-best-v1';
+function readBest() { try { const v = JSON.parse(localStorage.getItem(BEST_KEY) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } }
+let best = readBest();
+const pad = n => String(n).padStart(2, '0');
+const clockText = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${Math.floor(d.getMilliseconds() / 100)}`; };
 let sync = null, user = null;
 function saveHistory() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(history)); return true; } catch { return false; } }
 const syncStatus = text => { $('sync-status').textContent = text; };
 const syncFailed = () => syncStatus('클라우드 동기화에 실패했습니다. 기록은 이 브라우저에 남아 있습니다.');
 function clearTimers() { clearInterval(clock); clearInterval(competitors); clearInterval(queueTimer); }
 function setSettingsLocked(locked) {
-  document.querySelectorAll('.practice-settings input,.practice-settings select,button[data-provider]').forEach(el => { el.disabled = locked; });
+  document.querySelectorAll('.practice-settings input,.practice-settings select,button[data-provider],button[data-jump]').forEach(el => { el.disabled = locked; });
   $('book-button').disabled = locked; if (!locked) syncQuantity();
 }
 function syncQuantity() {
@@ -75,7 +80,7 @@ function renderTabs() {
   const list = Object.values(providers), current = categories.find(c => c.id === state.category);
   $('category-chips').innerHTML = categories.map((c, n) => `<button class="category-card glass" data-category="${c.id}" style="--tint:${c.tint};--i:${n}"><span class="category-count"><b>${c.ids.length}</b>곳</span><strong>${c.label}</strong><p>${c.desc}</p><span class="category-sites">${c.ids.map(id => `<i>${providers[id].name}</i>`).join('')}</span></button>`).join('');
   $('provider-tabs').innerHTML = categories.map(c => `<div class="provider-grid" data-group="${c.id}" ${c === current ? '' : 'hidden'}>${c.ids.map((id, n) => { const p = providers[id]; return `<button data-provider="${p.id}" aria-pressed="false" style="--i:${n}"><strong>${p.name}</strong><span>${p.kind}</span><i>→</i></button>`; }).join('')}</div>`).join('');
-  $('category-chips').hidden = $('menu-heading').hidden = Boolean(current);
+  $('category-chips').hidden = $('menu-heading').hidden = $('home-tools').hidden = Boolean(current);
   $('menu-category').hidden = !current; $('provider-stage').hidden = !(current && state.picked);
   if (current) { $('menu-title').textContent = current.label; $('menu-desc').textContent = `${current.desc} · ${current.ids.length}곳`; }
   $('provider-count').textContent = $('provider-total').textContent = list.length;
@@ -83,8 +88,36 @@ function renderTabs() {
   const scene = current?.id || 'home', fresh = document.body.dataset.scene !== scene;
   $('category-chips').classList.toggle('fresh', fresh); $('provider-tabs').classList.toggle('fresh', fresh);
   if (current && state.picked) document.body.dataset.picked = ''; else delete document.body.dataset.picked;
+  renderSearch();
   if (fresh) { document.body.dataset.scene = scene; const el = $('scene'); el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
 }
+const norm = text => String(text || '').toLowerCase().replace(/\s+/g, '');
+const categoryLabel = p => categories.find(c => c.id === p.category)?.label || '';
+function renderSearch() {
+  const q = norm($('provider-search').value), home = !state.category, res = $('search-results');
+  const hits = q ? Object.values(providers).filter(p => norm([p.name, p.brand, p.kind, p.id, categoryLabel(p), p.description].join(' ')).includes(q)) : [];
+  res.hidden = !(home && q); if (home) $('category-chips').hidden = Boolean(q);
+  if (!q) { res.replaceChildren(); return; }
+  if (hits.length) res.innerHTML = `<div class="provider-grid">${hits.map(p => `<button data-jump="${p.id}"><strong>${p.name}</strong><span>${categoryLabel(p)} · ${p.kind}</span><i>→</i></button>`).join('')}</div>`;
+  else { const empty = document.createElement('p'); empty.className = 'search-empty'; empty.textContent = `'${$('provider-search').value.trim()}'에 맞는 예매처가 없어요. 다른 이름으로 찾아보세요.`; res.replaceChildren(empty); }
+}
+function renderRecent() {
+  const ids = [...new Set(history.map(r => r.provider))].filter(id => providers[id]).slice(0, 4);
+  $('recent-list').innerHTML = ids.length ? `<span>최근 연습</span>${ids.map(id => `<button data-jump="${id}">${providers[id].name}</button>`).join('')}` : '';
+}
+// Open-on-the-dot practice: a server clock, and the button only opens at the next 10-second mark.
+function scheduleOpen() { state.openAt = Math.ceil((Date.now() + 8000) / 10000) * 10000; }
+function tickClock() {
+  const on = $('open-clock').checked; $('server-clock').hidden = !on;
+  if (!on) return;
+  const now = Date.now(); $('clock-now').textContent = clockText(now);
+  if (state.phase !== 'idle') return;
+  if (!state.openAt || now - state.openAt > 30000) scheduleOpen();
+  const left = state.openAt - now, at = clockText(state.openAt).slice(0, 8);
+  $('clock-open').textContent = left > 0 ? `${at} 오픈 · ${(left / 1000).toFixed(1)}초 남음` : `${at} 오픈됨 · 지금 누르세요!`;
+  $('book-button').classList.toggle('not-open', left > 0); $('book-button').textContent = left > 0 ? '오픈 전' : bookLabel();
+}
+setInterval(tickClock, 50);
 // The security code defaults to what the real site does; 1 = only rare sales, so it shows up in 매크로급 only.
 function applyCaptchaDefault() {
   const level = captchaLevels[state.provider] ?? 0, mode = document.querySelector('input[name=difficulty]:checked')?.value;
@@ -108,7 +141,7 @@ function renderProduct() {
   $('provider-source').hidden = !p.sources.length; if (p.sources.length) $('provider-source').href = p.sources[0];
   $('product-mode').textContent = `${p.kind} 예매 연습 화면`;
   $('howto-flow').textContent = state.picked && state.category ? `${p.steps.join(' → ')}.` : '일정 → 좌석(또는 회차·시험장·사이즈) → 확인 → 가상 결제.';
-  $('date-note').textContent = `3초 후 연습용 ${p.kind} 예매창이 열립니다.`;
+  $('date-note').textContent = $('open-clock').checked ? '정각이 되면 예매 버튼을 누르세요. 일찍 누르면 오픈 전 안내가 나옵니다.' : `3초 후 연습용 ${p.kind} 예매창이 열립니다.`;
   $('event-title').textContent = e.title; $('event-sub').textContent = `${terms().sub} · ${place().name}`;
   [['poster-top', 0], ['poster-main', 1]].forEach(([id, i]) => { $(id).innerHTML = e.poster[i]; });
   $('poster-bottom').innerHTML = `${e.poster[2].split('<br>')[0]}<br>${place().en}`;
@@ -139,10 +172,18 @@ function resetSeats() {
 function releaseHold() { state.seatTime = null; state.discount = 0; state.holdStarted = null; state.locked = {}; if (provider().flow[seatStep(provider())] === 'option') state.selected = []; }
 async function start() {
   if (state.phase !== 'idle') return;
+  const openMode = $('open-clock').checked;
+  if (openMode) {
+    if (!state.openAt) scheduleOpen();
+    const left = state.openAt - Date.now();
+    if (left > 0) { state.earlyClicks = (state.earlyClicks || 0) + 1; $('date-note').textContent = `아직 오픈 전입니다 (${(left / 1000).toFixed(1)}초 남음). 정각에 눌러 주세요.`; return; }
+  }
+  const reaction = openMode ? Date.now() - state.openAt : null, early = openMode ? state.earlyClicks || 0 : 0;
   clearTimers(); state.run++;
-  Object.assign(state, { phase: 'countdown', step: 0, selected: [], message: '', started: 0, elapsed: 0, seatTime: null, firstClick: null, failures: 0, holdStarted: null, discount: 0, delivery: initialDelivery(provider()), payment: paymentMethods(provider())[0][0], agreed: false, accessConfirmed: false, reviewConfirmed: false, captchaPassed: false, captchaError: '', option: null, memberCode: `${provider().codePrefix || 'WV'}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`, memberError: '', difficulty: document.querySelector('input[name=difficulty]:checked').value, quantity: Math.min(Number($('quantity').value), maxQuantity()), adjacent: $('adjacent').checked });
+  Object.assign(state, { phase: 'countdown', step: 0, selected: [], message: '', started: 0, elapsed: 0, seatTime: null, firstClick: null, failures: 0, holdStarted: null, discount: 0, delivery: initialDelivery(provider()), payment: paymentMethods(provider())[0][0], agreed: false, accessConfirmed: false, reviewConfirmed: false, captchaPassed: false, captchaError: '', option: null, memberCode: `${provider().codePrefix || 'WV'}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`, memberError: '', difficulty: document.querySelector('input[name=difficulty]:checked').value, quantity: Math.min(Number($('quantity').value), maxQuantity()), adjacent: $('adjacent').checked, reaction, early });
+  $('book-button').classList.remove('not-open');
   setSettingsLocked(true); const run = state.run;
-  for (let i = 3; i > 0; i--) { $('book-button').textContent = `${i}초 후 예매창 열림`; await new Promise(resolve => setTimeout(resolve, 1000)); if (run !== state.run) return; }
+  if (!openMode) for (let i = 3; i > 0; i--) { $('book-button').textContent = `${i}초 후 예매창 열림`; await new Promise(resolve => setTimeout(resolve, 1000)); if (run !== state.run) return; }
   resetSeats(); state.started = performance.now();
   state.phase = $('use-queue').checked ? 'queue' : 'booking';
   $('booking-dialog').showModal(); renderWindow();
@@ -161,7 +202,7 @@ async function start() {
   }
 }
 function cancel() {
-  clearTimers(); state.run++; state.phase = 'idle'; state.holdStarted = null; if ($('booking-dialog').open) $('booking-dialog').close();
+  clearTimers(); state.run++; state.phase = 'idle'; state.openAt = null; state.earlyClicks = 0; state.holdStarted = null; if ($('booking-dialog').open) $('booking-dialog').close();
   setSettingsLocked(false); renderProduct();
 }
 function nextDisabled() {
@@ -353,17 +394,39 @@ function previous() {
 }
 function finish(success) {
   clearTimers(); const elapsed = performance.now() - state.started;
-  const record = { id: crypto.randomUUID(), date: new Date().toISOString(), elapsed, seatTime: state.seatTime, seats: selectedSeats().map(seatLabel).join(' / ') || '좌석 소진', provider: state.provider, performance: state.date, difficulty: state.difficulty, failures: state.failures, firstClick: state.firstClick, success, amount: success ? total() : 0 };
+  const record = { id: crypto.randomUUID(), date: new Date().toISOString(), elapsed, seatTime: state.seatTime, seats: selectedSeats().map(seatLabel).join(' / ') || '좌석 소진', provider: state.provider, performance: state.date, difficulty: state.difficulty, failures: state.failures, firstClick: state.firstClick, success, amount: success ? total() : 0, reaction: state.reaction, early: state.early };
+  const bestKey = `${state.provider}:${state.difficulty}`, prev = best[bestKey], scored = success && Number.isFinite(record.seatTime);
+  const isBest = scored && (!prev || record.seatTime < prev.seatTime);
+  if (isBest) { best[bestKey] = { seatTime: record.seatTime, elapsed, date: record.date }; try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch { /* storage blocked: keep in memory */ } }
+  state.openAt = null; state.earlyClicks = 0;
   history.unshift(record); history = history.slice(0, 30); const saved = saveHistory();
   if (user) sync.push(record).then(() => syncStatus('기록이 계정에 저장되었습니다.'), syncFailed);
   $('booking-dialog').close(); state.phase = 'idle'; state.holdStarted = null; setSettingsLocked(false); $('book-button').textContent = bookLabel();
   $('result-title').textContent = success ? '예매 흐름을 끝까지 완주했어요!' : '좌석이 모두 소진됐어요';
   $('result-description').textContent = `${provider().name} · ${record.seats}`;
+  const badge = $('result-badge'); badge.hidden = !scored; badge.className = `result-badge${isBest ? ' best' : ''}`;
+  if (scored) badge.textContent = isBest ? (prev ? `개인 최고 기록! ${seconds(prev.seatTime)} → ${seconds(record.seatTime)}` : `${difficulties[state.difficulty].label} 첫 기록이에요`) : `개인 최고 ${seconds(prev.seatTime)}보다 ${seconds(record.seatTime - prev.seatTime)} 느렸어요`;
+  $('result-reaction-box').hidden = record.reaction === null || record.reaction === undefined;
+  if (!$('result-reaction-box').hidden) $('result-reaction').textContent = `${(record.reaction / 1000).toFixed(2)}초${record.early ? ` · 일찍 ${record.early}번` : ''}`;
   $('result-seat-time').textContent = seconds(record.seatTime); $('result-time').textContent = seconds(elapsed); $('result-failures').textContent = `${state.failures}회`;
   $('result-tip').textContent = (success ? '실제 청구 금액은 0원입니다. 다음 연습에서는 좌석 확보 시간을 줄여보세요.' : '다른 구역으로 빠르게 이동하며 다시 도전해보세요.') + (saved ? '' : ' 브라우저 저장이 차단되어 기록은 이 창에서만 유지됩니다.');
   renderHistory(); $('result-dialog').showModal();
 }
+function renderStats() {
+  const box = $('history-stats'); if (!history.length) { box.replaceChildren(); return; }
+  const avg = list => list.reduce((a, b) => a + b, 0) / list.length, ok = history.filter(r => r.success);
+  const seatTimes = ok.map(r => r.seatTime).filter(Number.isFinite), reacts = history.map(r => r.reaction).filter(Number.isFinite);
+  const cards = [['연습', `${history.length}회`], ['성공률', `${Math.round(ok.length / history.length * 100)}%`], ['최고 좌석 확보', seatTimes.length ? seconds(Math.min(...seatTimes)) : '—'], ['평균 완료', ok.length ? seconds(avg(ok.map(r => r.elapsed))) : '—']];
+  if (reacts.length) cards.push(['평균 오픈 반응', `${(avg(reacts) / 1000).toFixed(2)}초`]);
+  const groups = {}; history.forEach(r => { if (providers[r.provider]) (groups[r.provider] ||= []).push(r); });
+  const rows = Object.entries(groups).map(([id, list]) => {
+    const good = list.filter(r => r.success), bests = Object.entries(best).filter(([k]) => k.startsWith(id + ':')).map(([, v]) => v.seatTime);
+    return `<tr><th>${providers[id].name}</th><td>${list.length}회</td><td>${Math.round(good.length / list.length * 100)}%</td><td>${bests.length ? seconds(Math.min(...bests)) : '—'}</td><td>${good.length ? seconds(avg(good.map(r => r.elapsed))) : '—'}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<div class="stat-cards">${cards.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div><table class="stat-table"><thead><tr><th>예매처</th><td>연습</td><td>성공률</td><td>최고 좌석 확보</td><td>평균 완료</td></tr></thead><tbody>${rows}</tbody></table>`;
+}
 function renderHistory() {
+  renderStats(); renderRecent();
   $('history-count').textContent = history.length; $('history-list').replaceChildren();
   if (!history.length) { $('history-list').innerHTML = '<div class="history-empty"><h3>아직 연습 기록이 없어요.</h3><p>예매 흐름을 끝까지 완료하면 기록이 남습니다.</p></div>'; return; }
   history.forEach(record => {
@@ -376,6 +439,10 @@ document.addEventListener('click', ev => {
   if (target.dataset.category && state.phase === 'idle') {
     state.category = target.dataset.category; state.picked = providers[state.provider].category === state.category;
     renderTabs(); renderProduct(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  if (target.dataset.jump && state.phase === 'idle') {
+    const id = target.dataset.jump; state.provider = id; state.category = providers[id].category; state.picked = true; $('provider-search').value = '';
+    renderTabs(); renderProduct(); applyCaptchaDefault(); $('provider-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   if (target.id === 'menu-back' && state.phase === 'idle') { state.category = null; renderTabs(); renderProduct(); }
   if (target.dataset.provider && state.phase === 'idle') {
@@ -393,13 +460,16 @@ document.addEventListener('click', ev => {
     else { state.message = `최대 ${state.quantity}매까지 선택할 수 있습니다. 기존 좌석을 해제해주세요.`; renderWindow(); return; }
     state.message = state.adjacent && state.selected.length === state.quantity && !selectionValid() ? '연석 연습에서는 같은 구역·같은 열의 붙어 있는 좌석을 선택해주세요.' : ''; renderWindow();
   }
-  const actions = { 'book-button': start, 'close-booking': cancel, 'cancel-queue': cancel, 'next-step': next, 'previous-step': previous, 'all-sections': () => { if (state.phase === 'booking') { state.section = null; renderWindow(); } }, 'refresh-seats': () => { if (state.phase === 'booking') { state.selected = state.selected.filter(id => !state.taken.has(id)); state.message = '현재 잔여좌석으로 갱신했습니다.'; renderWindow(); } }, 'refresh-captcha': () => { newCaptcha(); state.captchaError = ''; renderWindow(); }, 'close-result': () => $('result-dialog').close(), retry: () => { $('result-dialog').close(); start(); }, 'clear-history': () => { if (!history.length || !window.confirm('연습 기록을 모두 지울까요?')) return; try { localStorage.removeItem(STORAGE_KEY); } catch { window.alert('저장소 접근이 제한되어 기록을 지우지 못했습니다.'); return; } history = []; renderHistory(); if (user) sync.clear().then(() => syncStatus('계정의 기록도 지웠습니다.'), syncFailed); } };
+  const actions = { 'book-button': start, 'close-booking': cancel, 'cancel-queue': cancel, 'next-step': next, 'previous-step': previous, 'all-sections': () => { if (state.phase === 'booking') { state.section = null; renderWindow(); } }, 'refresh-seats': () => { if (state.phase === 'booking') { state.selected = state.selected.filter(id => !state.taken.has(id)); state.message = '현재 잔여좌석으로 갱신했습니다.'; renderWindow(); } }, 'refresh-captcha': () => { newCaptcha(); state.captchaError = ''; renderWindow(); }, 'close-result': () => $('result-dialog').close(), retry: () => { $('result-dialog').close(); start(); }, 'clear-history': () => { if (!history.length || !window.confirm('연습 기록을 모두 지울까요?')) return; best = {}; try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(BEST_KEY); } catch { window.alert('저장소 접근이 제한되어 기록을 지우지 못했습니다.'); return; } history = []; renderHistory(); if (user) sync.clear().then(() => syncStatus('계정의 기록도 지웠습니다.'), syncFailed); } };
   actions[target.id]?.();
 });
+document.addEventListener('input', ev => { if (ev.target.id === 'provider-search') renderSearch(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && ev.target.id === 'provider-search') { ev.target.value = ''; renderSearch(); } });
 document.addEventListener('change', ev => {
   const el = ev.target;
   if (el.id === 'venue' && state.phase === 'idle') { state.venueChoice[venueKey()] = el.value; state.section = null; renderProduct(); }
   if (el.name === 'difficulty' && state.phase === 'idle') applyCaptchaDefault();
+  if (el.id === 'open-clock') { state.openAt = null; $('book-button').classList.remove('not-open'); $('book-button').textContent = bookLabel(); renderProduct(); tickClock(); }
   if (el.id === 'discount') { state.discount = Number(el.value); renderWindow(); }
   if (el.name === 'delivery') { state.delivery = el.value; renderWindow(); }
   if (el.name === 'payment') { state.payment = el.value; state.agreed = false; renderWindow(); }

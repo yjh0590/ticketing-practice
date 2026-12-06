@@ -117,6 +117,7 @@ try {
   await page.waitForSelector('#result-dialog[open]');
   assert.match(await page.locator('#result-description').textContent(), /NOL.*9번.*11번/);
   assert.notEqual(await page.locator('#result-seat-time').textContent(), '—');
+  assert.match(await page.locator('#result-badge').textContent(), /첫 기록/);
   await page.click('#close-result');
   await page.reload();
   await page.click('[data-view="history"]');
@@ -311,6 +312,31 @@ try {
   await openProvider(page, 'yes24'); await page.check('#mode-normal'); assert.equal(await page.isChecked('#use-captcha'), false);
   await page.check('#mode-hard'); assert.equal(await page.isChecked('#use-captcha'), true, 'YES24 shows it only in 매크로급');
   await page.check('#mode-easy');
+  // Home tools: search jumps straight to a provider; recent practice shows up as a shortcut.
+  await page.click('#menu-back');
+  assert.ok(await page.locator('#recent-list [data-jump]').count() > 0, 'recent shortcut');
+  await page.fill('#provider-search', '멜론');
+  assert.equal(await page.locator('#category-chips').isHidden(), true);
+  await page.click('#search-results [data-jump="melon"]');
+  assert.equal(await page.locator('#provider-stage').isVisible(), true);
+  assert.equal(await page.locator('button[data-provider="melon"]').getAttribute('aria-pressed'), 'true');
+  await page.click('#menu-back'); await page.fill('#provider-search', 'zzzz');
+  assert.match(await page.locator('.search-empty').textContent(), /맞는 예매처가 없어요/);
+  await page.fill('#provider-search', '');
+  // Open-on-the-dot: early clicks are refused, the button opens at the next 10-second mark.
+  await openProvider(page, 'nol'); await page.uncheck('#use-captcha'); await page.check('#open-clock');
+  await page.waitForSelector('#book-button.not-open');
+  await page.click('#book-button');
+  assert.match(await page.locator('#date-note').textContent(), /오픈 전/);
+  assert.equal(await page.locator('#booking-dialog').isVisible(), false);
+  await page.waitForSelector('#book-button:not(.not-open)', { timeout: 25000 });
+  await page.click('#book-button'); await page.waitForSelector('#booking-dialog[open]');
+  await page.click('#close-booking'); await page.uncheck('#open-clock');
+  // History stats.
+  await page.click('[data-view="history"]');
+  assert.match(await page.locator('#history-stats').textContent(), /성공률/);
+  await page.screenshot({ path: 'artifacts/history-stats.png', fullPage: true });
+  await page.click('[data-view="practice"]');
   // Keyboard: a focused zone opens with Enter.
   await openProvider(page, 'nol'); await page.uncheck('#use-captcha'); await page.selectOption('#venue', 'arena');
   await page.click('#book-button'); await page.waitForSelector('#next-step'); await page.click('#next-step');
